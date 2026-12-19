@@ -2,7 +2,9 @@
 // @name         YT HoldToSpeed
 // @namespace    http://tampermonkey.net/
 // @version      1.2
-// @description  Hold 'g' for 1.5x or 'h' for 2x playback speed on YouTube and embedded YouTube videos with a visual fast-forward indicator
+// @description  Hold configured keys to temporarily change playback speed on YouTube and embedded YouTube videos with a visual fast-forward indicator
+// @downloadURL  https://raw.githubusercontent.com/IshaanKr/video-hold-seek/main/video-hold-speed.user.js
+// @updateURL    https://raw.githubusercontent.com/IshaanKr/video-hold-seek/main/video-hold-speed.user.js
 // @match        *://*/*
 // @grant        none
 // ==/UserScript==
