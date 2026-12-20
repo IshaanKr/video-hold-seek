@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         YT HoldToSpeed
 // @namespace    http://tampermonkey.net/
-// @version      1.2
-// @description  Hold configured keys to temporarily change playback speed on YouTube and embedded YouTube videos with a visual fast-forward indicator
+// @version      1.3
+// @description  Hold configured keys to temporarily change playback speed on YouTube, embedded YouTube videos, and HTML5 video pages with a visual fast-forward indicator
 // @downloadURL  https://raw.githubusercontent.com/IshaanKr/video-hold-seek/main/video-hold-speed.user.js
 // @updateURL    https://raw.githubusercontent.com/IshaanKr/video-hold-seek/main/video-hold-speed.user.js
 // @match        *://*/*
@@ -76,6 +76,15 @@
       candidates.find((v) => v.readyState > 0) ||
       candidates[0]
     );
+  }
+
+  function getDirectVideo(iframes = findYouTubeIframes()) {
+    const video = getActiveVideo();
+    if (!video) return null;
+    if (isYouTubeHost || iframes.length === 0 || !video.paused) {
+      return video;
+    }
+    return null;
   }
 
   function getBadgeContainer() {
@@ -164,7 +173,7 @@
     return badgeEl;
   }
 
-  function updateVisualCue(rate, iframes = []) {
+  function updateVisualCue(rate, iframes = [], video = null) {
     if (heldKeys.length === 0) {
       if (badgeEl) {
         badgeEl.style.opacity = "0";
@@ -181,9 +190,11 @@
     if (fsEl || isYouTubeEmbed) {
       badge.style.top = "18px";
       badge.style.left = "50%";
-    } else if (isYouTubeHost) {
+    } else if (isYouTubeHost || video) {
       const targetEl =
-        document.querySelector("#movie_player") || getActiveVideo();
+        (isYouTubeHost && document.querySelector("#movie_player")) ||
+        video ||
+        getActiveVideo();
       const rect = targetEl?.getBoundingClientRect();
       if (rect && rect.width > 0 && rect.height > 0) {
         badge.style.top = `${Math.max(12, rect.top + 16)}px`;
@@ -214,17 +225,26 @@
   }
 
   function setPlaybackSpeed(rate) {
-    // On youtube.com or inside a YouTube embed iframe, control <video> directly
+    const iframes = isYouTubeHost ? [] : findYouTubeIframes();
+    const video = getDirectVideo(iframes);
+
+    // On youtube.com, inside a YouTube embed, or on pages with an active <video>, control it directly
+    if (video) {
+      video.playbackRate = rate;
+      updateVisualCue(rate, [], video);
+      return;
+    }
+
     if (isYouTubeHost) {
-      const video = getActiveVideo();
-      if (video) video.playbackRate = rate;
-      if (video || heldKeys.length === 0) updateVisualCue(rate);
+      if (heldKeys.length === 0) updateVisualCue(rate);
       return;
     }
 
     // When focus is on the host page, traverse Shadow DOM and send YouTube JS API postMessage
-    const iframes = findYouTubeIframes();
-    if (iframes.length === 0 && heldKeys.length > 0) return;
+    if (iframes.length === 0) {
+      if (heldKeys.length === 0) updateVisualCue(rate);
+      return;
+    }
     updateVisualCue(rate, iframes);
 
     for (const iframe of iframes) {
@@ -271,7 +291,7 @@
 
       if (!heldKeys.includes(key)) {
         if (heldKeys.length === 0) {
-          const video = isYouTubeHost ? getActiveVideo() : null;
+          const video = getDirectVideo();
           baseSpeed = video ? video.playbackRate : DEFAULT_SPEED;
         }
         heldKeys.push(key);
