@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         YT HoldToSpeed
 // @namespace    http://tampermonkey.net/
-// @version      1.4
-// @description  Hold configured keys to temporarily change playback speed on YouTube, embedded YouTube videos, and HTML5 video pages with a visual fast-forward indicator
+// @version      1.5
+// @description  Hold configured keys to temporarily change playback speed on YouTube, embedded YouTube/Vimeo videos, and HTML5 video pages with a visual fast-forward indicator
 // @downloadURL  https://raw.githubusercontent.com/IshaanKr/video-hold-seek/main/video-hold-speed.user.js
 // @updateURL    https://raw.githubusercontent.com/IshaanKr/video-hold-seek/main/video-hold-speed.user.js
 // @match        *://*/*
@@ -32,6 +32,13 @@
   );
   const isYouTubeEmbed =
     isYouTubeHost && location.pathname.startsWith("/embed/");
+  const isVimeoEmbed =
+    /(^|\.)player\.vimeo\.com$/.test(location.hostname) &&
+    location.pathname.startsWith("/video/");
+  const isEmbeddedPlayer = isYouTubeEmbed || isVimeoEmbed;
+
+  const YOUTUBE_EMBED_RE = /youtube(?:-nocookie)?\.com\/embed\//;
+  const VIMEO_EMBED_RE = /player\.vimeo\.com\/video\//;
 
   function isEditableTarget(event) {
     const target = event.composedPath?.()[0] || event.target;
@@ -45,17 +52,21 @@
     );
   }
 
-  function findYouTubeIframes(root = document) {
+  function getEmbedType(iframe) {
+    const src = iframe.src || "";
+    if (YOUTUBE_EMBED_RE.test(src)) return "youtube";
+    if (VIMEO_EMBED_RE.test(src)) return "vimeo";
+    return null;
+  }
+
+  function findEmbedIframes(root = document) {
     const iframes = [];
     for (const el of root.querySelectorAll("*")) {
-      if (
-        el.tagName === "IFRAME" &&
-        /youtube(?:-nocookie)?\.com\/embed\//.test(el.src)
-      ) {
+      if (el.tagName === "IFRAME" && getEmbedType(el)) {
         iframes.push(el);
       }
       if (el.shadowRoot) {
-        iframes.push(...findYouTubeIframes(el.shadowRoot));
+        iframes.push(...findEmbedIframes(el.shadowRoot));
       }
     }
     return iframes;
@@ -130,7 +141,7 @@
     );
   }
 
-  function getDirectVideo(iframes = findYouTubeIframes()) {
+  function getDirectVideo(iframes = findEmbedIframes()) {
     const video = getActiveVideo();
     if (!video) return null;
     if (isYouTubeHost || iframes.length === 0 || !video.paused) {
@@ -239,7 +250,7 @@
 
     const fsEl = document.fullscreenElement || document.webkitFullscreenElement;
 
-    if (fsEl || isYouTubeEmbed) {
+    if (fsEl || isEmbeddedPlayer) {
       badge.style.top = "18px";
       badge.style.left = "50%";
     } else if (isYouTubeHost || video) {
@@ -277,7 +288,7 @@
   }
 
   function setPlaybackSpeed(rate) {
-    const iframes = isYouTubeHost ? [] : findYouTubeIframes();
+    const iframes = isYouTubeHost ? [] : findEmbedIframes();
     const video =
       activeVideo && activeVideo.isConnected
         ? activeVideo
@@ -298,7 +309,7 @@
       return;
     }
 
-    // When focus is on the host page, traverse Shadow DOM and send YouTube JS API postMessage
+    // When focus is on the host page, traverse Shadow DOM and send embed JS API postMessage
     if (iframes.length === 0) {
       if (heldKeys.length === 0) updateVisualCue(rate);
       return;
@@ -311,14 +322,14 @@
       try {
         targetOrigin = new URL(iframe.src).origin;
       } catch {}
-      iframe.contentWindow.postMessage(
-        JSON.stringify({
-          event: "command",
-          func: "setPlaybackRate",
-          args: [rate],
-        }),
-        targetOrigin,
-      );
+
+      const embedType = getEmbedType(iframe);
+      const payload =
+        embedType === "vimeo"
+          ? { method: "setPlaybackRate", value: rate }
+          : { event: "command", func: "setPlaybackRate", args: [rate] };
+
+      iframe.contentWindow.postMessage(JSON.stringify(payload), targetOrigin);
     }
   }
 
