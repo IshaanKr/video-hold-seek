@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YT HoldToSpeed
 // @namespace    http://tampermonkey.net/
-// @version      1.3
+// @version      1.4
 // @description  Hold configured keys to temporarily change playback speed on YouTube, embedded YouTube videos, and HTML5 video pages with a visual fast-forward indicator
 // @downloadURL  https://raw.githubusercontent.com/IshaanKr/video-hold-seek/main/video-hold-speed.user.js
 // @updateURL    https://raw.githubusercontent.com/IshaanKr/video-hold-seek/main/video-hold-speed.user.js
@@ -22,6 +22,7 @@
   // Tracks currently held speed keys in press order
   const heldKeys = [];
   let baseSpeed = DEFAULT_SPEED;
+  let activeVideo = null;
 
   let badgeEl = null;
   let speedLabelEl = null;
@@ -60,6 +61,23 @@
     return iframes;
   }
 
+  function getYouTubePlayer(video) {
+    return video?.closest?.(".html5-video-player") || null;
+  }
+
+  function isPlayerPlaying(video) {
+    const player = getYouTubePlayer(video);
+    return player ? player.classList.contains("playing-mode") : false;
+  }
+
+  function isShortsPage() {
+    return (
+      isYouTubeHost &&
+      (location.pathname.startsWith("/shorts/") ||
+        Boolean(document.querySelector("ytd-app[is-shorts-page]")))
+    );
+  }
+
   function getActiveVideo() {
     const videos = Array.from(document.querySelectorAll("video"));
     if (videos.length === 0) return null;
@@ -70,10 +88,44 @@
     });
 
     const candidates = visible.length > 0 ? visible : videos;
+
+    // 1. Prefer an actively playing video
+    const playing = candidates.filter((v) => !v.paused && !v.ended);
+    if (playing.length > 0) {
+      return (
+        playing.find((v) => v.readyState > 0) ||
+        playing.find((v) => isPlayerPlaying(v)) ||
+        playing[0]
+      );
+    }
+
+    // 2. YouTube player explicitly in playing-mode (e.g. buffering/transitioning)
+    const modePlaying = candidates.find((v) => isPlayerPlaying(v));
+    if (modePlaying) return modePlaying;
+
+    // 3. On YouTube Shorts, prefer the Shorts player over the miniplayer
+    if (isShortsPage()) {
+      const shortsVideo = candidates.find(
+        (v) => getYouTubePlayer(v)?.id === "shorts-player",
+      );
+      if (shortsVideo) return shortsVideo;
+    }
+
+    // 4. Otherwise prefer loaded/main videos, deprioritizing inline previews
     return (
-      candidates.find((v) => !v.paused && v.readyState > 0) ||
-      candidates.find((v) => v.classList.contains("html5-main-video")) ||
+      candidates.find(
+        (v) =>
+          v.classList.contains("html5-main-video") &&
+          v.readyState > 0 &&
+          getYouTubePlayer(v)?.id !== "inline-preview-player",
+      ) ||
+      candidates.find(
+        (v) =>
+          v.readyState > 0 &&
+          getYouTubePlayer(v)?.id !== "inline-preview-player",
+      ) ||
       candidates.find((v) => v.readyState > 0) ||
+      candidates.find((v) => v.classList.contains("html5-main-video")) ||
       candidates[0]
     );
   }
@@ -192,7 +244,7 @@
       badge.style.left = "50%";
     } else if (isYouTubeHost || video) {
       const targetEl =
-        (isYouTubeHost && document.querySelector("#movie_player")) ||
+        (isYouTubeHost && getYouTubePlayer(video)) ||
         video ||
         getActiveVideo();
       const rect = targetEl?.getBoundingClientRect();
@@ -226,14 +278,20 @@
 
   function setPlaybackSpeed(rate) {
     const iframes = isYouTubeHost ? [] : findYouTubeIframes();
-    const video = getDirectVideo(iframes);
+    const video =
+      activeVideo && activeVideo.isConnected
+        ? activeVideo
+        : getDirectVideo(iframes);
 
     // On youtube.com, inside a YouTube embed, or on pages with an active <video>, control it directly
     if (video) {
       video.playbackRate = rate;
       updateVisualCue(rate, [], video);
+      if (heldKeys.length === 0) activeVideo = null;
       return;
     }
+
+    if (heldKeys.length === 0) activeVideo = null;
 
     if (isYouTubeHost) {
       if (heldKeys.length === 0) updateVisualCue(rate);
@@ -292,6 +350,7 @@
       if (!heldKeys.includes(key)) {
         if (heldKeys.length === 0) {
           const video = getDirectVideo();
+          activeVideo = video;
           baseSpeed = video ? video.playbackRate : DEFAULT_SPEED;
         }
         heldKeys.push(key);
